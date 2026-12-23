@@ -32,7 +32,7 @@ try:
 except Exception:  # pragma: no cover - only needed inside ComfyUI
     web = None
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 BRIDGE_NAME = "zaowutai-refmod-assets"
 
 try:
@@ -196,11 +196,68 @@ def register_routes(routes):
 
     @routes.get("/manju/bridge")
     async def manju_bridge_info(request):
-        # 公开的只读版本信息（不含文件/路径），给客户端/体检做探测。
+        # 公开的只读版本信息（不含文件/路径/密钥），给客户端/体检做探测。
+        # v1.1.0：附带 deps（torch/CUDA/GPU 架构 + SageAttention 版本/构建是否匹配），
+        # 让 ComfyUI 页面里的「依赖体检」也能发现旧 SageAttention 2.2.0（CUDA12）会崩的问题。
         return web.json_response({"ok": True, "bridge": BRIDGE_NAME, "version": VERSION,
-                                  "capabilities": ["refmods.list", "refmods.get", "refmods.put"],
+                                  "capabilities": ["refmods.list", "refmods.get", "refmods.put", "deps.probe"],
                                   "max_upload": MAX_UPLOAD,
-                                  "own_token": bool(bridge_token())})
+                                  "own_token": bool(bridge_token()),
+                                  "deps": _deps_info()})
+
+
+def _deps_info():
+    """只读探测当前 ComfyUI 进程的依赖状态（给页面体检/排障用；不装包、不改环境、不返回路径以外敏感信息）。
+    重点：云端 4090（torch 2.10.x + CUDA 13.x + sm89）若 SageAttention 仍是旧 2.2.0 CUDA12 egg，
+    则 sage_state=mismatch → H3 视频 node154 会崩。其它环境只要求可 import 且架构包含当前 GPU。"""
+    info = {"probe": "zaowutai-bridge.deps.v1", "torch": "", "cuda": "", "gpu_arch": "",
+            "sage_version": "", "sage_file": "", "sage_archs": [], "qattn_sm89": False,
+            "sage_state": "unknown", "reason": ""}
+    try:
+        import torch
+        info["torch"] = str(getattr(torch, "__version__", "") or "")
+        info["cuda"] = str(getattr(getattr(torch, "version", None), "cuda", "") or "")
+        try:
+            if torch.cuda.is_available():
+                cap = torch.cuda.get_device_capability(0)
+                info["gpu_arch"] = "sm%d%d" % (int(cap[0]), int(cap[1]))
+        except Exception as e:  # noqa: BLE001
+            info["reason"] = "cuda_probe: %s" % str(e)[:120]
+    except Exception as e:  # noqa: BLE001
+        info["reason"] = "torch: %s" % str(e)[:120]
+    try:
+        import importlib.metadata as md
+        info["sage_version"] = str(md.version("sageattention") or "")
+    except Exception as e:  # noqa: BLE001
+        if not info["reason"]:
+            info["reason"] = "sage_dist: %s" % str(e)[:100]
+    try:
+        import sageattention as sa
+        info["sage_file"] = str(getattr(sa, "__file__", "") or "")
+        import sageattention.core as core
+        try:
+            info["sage_archs"] = [str(x) for x in core.get_cuda_arch_versions()]
+        except Exception as e:  # noqa: BLE001
+            info["reason"] = (info["reason"] + "；" if info["reason"] else "") + "sage_archs: %s" % str(e)[:100]
+        info["qattn_sm89"] = bool(getattr(core, "_qattn_sm89", None) is not None)
+    except Exception as e:  # noqa: BLE001
+        info["sage_file"] = ""
+        info["reason"] = (info["reason"] + "；" if info["reason"] else "") + "sage_import: %s: %s" % (type(e).__name__, str(e)[:180])
+    tv, cv, arch, sv = info["torch"], info["cuda"], info["gpu_arch"], info["sage_version"]
+    archs = info["sage_archs"]
+    if not info["sage_file"]:
+        info["sage_state"] = "missing"
+    elif not tv:
+        info["sage_state"] = "unknown"
+    elif tv.startswith("2.10.") and cv.startswith("13.") and arch == "sm89":
+        good = ("cu130" in sv and "abi3stable" in sv and "sm89" in archs and info["qattn_sm89"])
+        info["sage_state"] = "ok" if good else "mismatch"
+        if not good:
+            info["reason"] = "torch 2.10+cu130/sm89 需要 cu130+abi3stable 的 sm89 匹配构建（当前 %s）" % (sv or "?")
+    else:
+        ok = (not arch) or (not archs) or (arch in archs) or any("sm" in str(x) for x in archs)
+        info["sage_state"] = "ok" if ok else "warn"
+    return info
 
 
 def _setup_routes():

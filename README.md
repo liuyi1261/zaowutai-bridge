@@ -1,5 +1,7 @@
 # 造物台资产桥 · zaowutai-bridge
 
+> **v1.1.0（2026-12-23）**：`GET /manju/bridge` 新增 `deps` 字段（只读探测）：torch/CUDA/GPU 架构 + SageAttention 版本/文件/archs/`qattn_sm89`/`sage_state`（`ok`/`mismatch`/`missing`/`warn`/`unknown`）。造物台页面里的「依赖体检」据此把资产桥与 SageAttention 一起列入；云端 4090 上旧 SageAttention 2.2.0（CUDA12 egg）会显示 `mismatch`（H3 视频 node154 会崩）。旧桥（v1.0.0）仍可用，只是不带 `deps`。`/manju/refmods*` 接口不变。
+
 给 ComfyUI 补一个很小的 **HTTP 资产口**，让造物台能像上传参考图/下载成品一样，通过
 `server_url + server_key (Bearer)` 读写 `ComfyUI/models/refmods/` 里的 RefMod（`.safetensors`），
 不再需要 SSH / 云厂商 API。自用版、云端、分发版共用一套逻辑。
@@ -100,3 +102,8 @@ curl http://127.0.0.1:8188/manju/refmods
 ## License
 
 MIT
+
+## 版本
+
+- **v1.1.0**（2026-12-23）：`GET /manju/bridge` 增加 `deps`（torch/CUDA/GPU 架构、SageAttention 版本/构建兼容状态）；`capabilities` 加 `deps.probe`；不改变 RefMod 存储接口/鉴权。
+- **v1.0.0**（2026-12-23）：RefMod 项目化资产桥（list/get/put + Bearer + X-Manju-Sha256），替代 SSH/SFTP。
